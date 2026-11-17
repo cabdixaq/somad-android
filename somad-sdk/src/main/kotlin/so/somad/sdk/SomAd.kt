@@ -12,16 +12,24 @@ import java.util.concurrent.Executors
 /**
  * SomAd Network SDK for Android.
  *
- * The app talks to the partner's own backend proxy (see @somad/sdk/server), which holds the API
- * secret and signs requests to SomAd. Never put a SomAd API secret in an app.
+ * Two ways to connect:
+ *  - App key (simplest, from SomAd → Connect → Add app): no secret; SomAd accepts it only together
+ *    with this app's package name, which the SDK sends for you.
+ *        SomAd.init(context, SomAd.Config(appKey = "pk_app_…", language = "so"))
+ *  - Your own backend proxy (most secure, see @somad/sdk/server): it holds the API secret and signs
+ *    requests to SomAd. Never put a SomAd API secret in an app.
+ *        SomAd.init(context, SomAd.Config(proxyUrl = "https://api.yourapp.so/somad", language = "so"))
  *
- *     SomAd.init(context, SomAd.Config(proxyUrl = "https://api.yourapp.so/somad", language = "so"))
  *     bannerView.load("PLACEMENT_ID")
  */
 object SomAd {
     data class Config(
-        /** Your backend proxy base URL; the SDK POSTs to `$proxyUrl/serve` and `$proxyUrl/events`. */
-        val proxyUrl: String,
+        /** Your backend proxy base URL; the SDK POSTs to `$proxyUrl/serve` and `$proxyUrl/events`. Leave empty when using [appKey]. */
+        val proxyUrl: String = "",
+        /** App key from SomAd → Connect (pk_app_…). No secret: SomAd checks it against this app's package name. */
+        val appKey: String? = null,
+        /** SomAd's public API, used with [appKey]. */
+        val apiUrl: String = "https://api.somad.so",
         val language: String? = null,
         /** Coarse region code (e.g. "banaadir") if your app knows it. Never a precise location. */
         val region: String? = null,
@@ -33,11 +41,14 @@ object SomAd {
 
     private var config: Config? = null
     private var deviceId: String = ""
+    private var packageName: String = ""
     private val io = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
 
     fun init(context: Context, config: Config) {
+        require(config.appKey != null || config.proxyUrl.isNotBlank()) { "Set appKey (from SomAd → Connect) or proxyUrl" }
         this.config = config
+        packageName = context.applicationContext.packageName
         // A random install id: anonymous, reset by reinstalling, never shared across apps.
         val prefs = context.applicationContext.getSharedPreferences("somad", Context.MODE_PRIVATE)
         deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).apply() }
@@ -87,13 +98,18 @@ object SomAd {
     }
 
     private fun post(cfg: Config, path: String, body: JSONObject): Pair<Int, String> {
-        val conn = URL(cfg.proxyUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
+        val base = if (cfg.appKey != null) cfg.apiUrl.trimEnd('/') + "/v1/app" else cfg.proxyUrl.trimEnd('/')
+        val conn = URL(base + path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = cfg.timeoutMs
             conn.readTimeout = cfg.timeoutMs
             conn.doOutput = true
             conn.setRequestProperty("content-type", "application/json")
+            cfg.appKey?.let {
+                conn.setRequestProperty("X-SomAd-App-Key", it)
+                conn.setRequestProperty("X-SomAd-App-Id", packageName)
+            }
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
             val status = conn.responseCode
             val text = if (status in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
