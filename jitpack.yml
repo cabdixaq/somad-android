@@ -1,0 +1,7 @@
+# JitPack builds this SDK from the public repo github.com/cabdixaq/somad-android (a copy of sdks/android).
+#   settings.gradle.kts:  maven { url = uri("https://jitpack.io") }
+#   app/build.gradle.kts: implementation("com.github.cabdixaq:somad-android:v1.0.0")
+jdk:
+  - openjdk17
+install:
+  - ./gradlew :somad-sdk:publishToMavenLocal --no-daemon

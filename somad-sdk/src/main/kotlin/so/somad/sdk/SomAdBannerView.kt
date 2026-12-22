@@ -16,6 +16,10 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
+ * An optional banner (the app-open pop-up needs no view). Put it in a layout and call load(): with no
+ * ad spot ID it uses the app's default banner spot from SomAd. It follows the app's ad settings:
+ * nothing shows when ads are off or the format is "pop-up only".
+ *
  * An image ad (banner or interstitial). Counts the impression only once it is viewable (IAB/MRC:
  * at least 50% on screen for 1 continuous second) and opens the click URL on tap. Video creatives
  * are treated as no fill here: play them in your own player and call SomAd.report() for quartiles.
@@ -44,8 +48,24 @@ class SomAdBannerView @JvmOverloads constructor(context: Context, attrs: Attribu
         visibility = GONE
     }
 
-    /** Load and show an ad for [placementId]. The view stays hidden on no fill. */
-    fun load(placementId: String, onResult: ((Boolean) -> Unit)? = null) {
+    /**
+     * Load and show an ad. [placementId] defaults to the app's banner ad spot from SomAd. The view
+     * stays hidden on no fill, or when the app's ad settings turn banners off.
+     */
+    @JvmOverloads
+    fun load(placementId: String? = null, onResult: ((Boolean) -> Unit)? = null) {
+        SomAd.remoteConfig { config ->
+            val spot = placementId ?: config.bannerSpotId
+            if (!config.showsBanners || spot == null) {
+                visibility = GONE
+                onResult?.invoke(false)
+                return@remoteConfig
+            }
+            loadSpot(spot, onResult)
+        }
+    }
+
+    private fun loadSpot(placementId: String, onResult: ((Boolean) -> Unit)?) {
         SomAd.loadAd(placementId) { result ->
             if (result == null || result.creative.type != "image") {
                 onResult?.invoke(false)
